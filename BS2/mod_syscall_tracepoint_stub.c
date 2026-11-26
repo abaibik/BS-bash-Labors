@@ -28,6 +28,7 @@
 #include <linux/string.h>
 #include <linux/errno.h>  
 #include <linux/proc_fs.h>
+#include <linux/slab.h>
 
 /* Syscall-Namen (fertig bereitgestellt) */
 #define WANT_SYSCALL_NAMES
@@ -42,6 +43,9 @@
  * Frage: Warum ist MODULE_LICENSE("GPL") für Tracepoints zwingend erforderlich?
  * ---------------------------------------------------------------------- */
 
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Alexandra Baibik & Julianna Kustos");
+MODULE_DESCRIPTION("Systemaufruf-Tracing mit dem sys_enter Kernel-Tracepoint");
 
 /* -------------------------------------------------------------------------
  * Konstanten – passen Sie MAX_SYSCALLS bei Bedarf an
@@ -60,6 +64,8 @@
 
 /* TODO 2a: Zählerarray */
 static unsigned long syscall_counts[MAX_SYSCALLS];
+
+static DEFINE_SPINLOCK(syscall_counts_lock);
 
 /* TODO 2b: Tracepoint-Zeiger */
 static struct tracepoint *sys_enter_tp;
@@ -90,6 +96,19 @@ static struct tracepoint *sys_enter_tp;
 static void probe_sys_enter(void *data, struct pt_regs *regs, long id)
 {
     /* TODO 3: Implementierung hier */
+
+    /* Prüft ob Syscall-Nummer im gültigen Array-Bereich ist */
+    if (id < 0 || id >= MAX_SYSCALLS) 
+        return;
+
+    /* Schloss verriegeln */
+    spin_lock(&syscall_counts_lock);
+
+    /* Zähler für den Syscall um 1 erhöhen */
+    syscall_counts[id]++;
+
+    /* Schloss wieder öffnen */
+    spin_unlock(&syscall_counts_lock);
 }
 
 
@@ -112,9 +131,35 @@ static void probe_sys_enter(void *data, struct pt_regs *regs, long id)
  */
 static int syscall_counter_show(struct seq_file *m, void *v)
 {
+    unsigned long *snapshot;
+    int i;
+
+    /* Temporären Speicher für Zählerkopie reservieren */
+    snapshot = kmalloc_array(MAX_SYSCALLS, sizeof(unsigned long), GFP_KERNEL);
+    if (!snapshot)
+        return -ENOMEM;
+
+    /* Zähler unter Spinlock-Schutz kopieren */
+    spin_lock(&syscall_counts_lock);
+    memcpy(snapshot, syscall_counts, sizeof(syscall_counts));
+    spin_unlock(&syscall_counts_lock);
+
     /* TODO 4a: Kopfzeile ausgeben mittels seq_printf */
+    seq_printf(m, "%-4s %-8s %s\n", "NR", "COUNT", "SYSCALL");
 
     /* TODO 4b: Schleife und Ausgabe der Zähler */
+    for (i = 0; i < MAX_SYSCALLS; i++) {
+        if (snapshot[i] > 0) {
+            const char *name = "unbekannt";
+
+            if (i < ARRAY_SIZE(syscall_names) && syscall_names[i] != NULL)
+                name = syscall_names[i];
+
+            seq_printf(m, "%-4d %-8lu %s\n", i, snapshot[i], name);
+        }
+    }
+    /* Temporären Speicher wieder freigeben */
+    kfree(snapshot);
 
     return 0;
 }
@@ -138,6 +183,7 @@ static const struct proc_ops syscall_counter_proc_ops = {
     .proc_lseek   = seq_lseek,
     .proc_release = single_release,
 };
+
 
 /* -------------------------------------------------------------------------
  * TODO 5: Tracepoint suchen
