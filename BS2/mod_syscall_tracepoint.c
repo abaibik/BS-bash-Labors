@@ -251,28 +251,29 @@ static int find_sys_enter_tp(struct tracepoint **tp_ptr)
 
 /* TODO 6a: Tracepoint registrieren */
 static int register_tp(void)
-    {
-        int ret;
+{
+    int ret;
 
-        // sys_enter-Tracepoint suchen
-        ret = find_sys_enter_tp(&sys_enter_tp);
-        if (ret != 0) {
+    // sys_enter-Tracepoint suchen
+    ret = find_sys_enter_tp(&sys_enter_tp);
+    if (ret != 0)
+        return ret;
+
+    // Probe registrieren
+    ret = tracepoint_probe_register(
+        sys_enter_tp,
+        (void *)probe_sys_enter,
+        NULL
+    );
+
+    // Bei Fehler den Zeiger zurücksetzen
+    if (ret != 0) {
         sys_enter_tp = NULL;
         return ret;
-}
-
-        // Probe registrieren
-        ret = tracepoint_probe_register(
-            sys_enter_tp,
-            (void *)probe_sys_enter,
-            NULL
-        );
-
-        if (ret != 0)
-            return ret;
-
-        return 0;
     }
+
+    return 0;
+}
 
 /* TODO 6b: Tracepoint deregistrieren */
 static void unregister_tp(void)
