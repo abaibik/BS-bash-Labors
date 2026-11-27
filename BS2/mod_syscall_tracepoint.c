@@ -52,6 +52,59 @@ MODULE_DESCRIPTION("Systemaufruf-Tracing mit dem sys_enter Kernel-Tracepoint");
  * ---------------------------------------------------------------------- */
 #define MAX_SYSCALLS   512
 
+
+/* Praesenzteil: Syscall-Grenzen */
+static int syscall_lb = 0;
+static int syscall_ub = MAX_SYSCALLS;
+
+/* Setter für beide Parameter */
+static int set_syscall_bound(const char *val,
+                            const struct kernel_param *kp)
+{
+    int new_value;
+    int ret;
+
+    // Eingabe in eine Integer-Zahl umwandeln
+    ret = kstrtoint(val, 0, &new_value);
+    if (ret)
+        return ret;
+
+    // Gültigen Bereich prüfen
+    if (new_value < 0 || new_value > MAX_SYSCALLS)
+        return -EINVAL;
+
+    if (kp->arg == &syscall_lb) {
+        // Lower Bound darf nicht größer als Upper Bound sein
+        if (new_value > READ_ONCE(syscall_ub))
+            return -EINVAL;
+
+        WRITE_ONCE(syscall_lb, new_value);
+        pr_info("syscall_tracepoint: syscall_lb = %d\n", new_value);
+
+    } else if (kp->arg == &syscall_ub) {
+        // Upper Bound darf nicht kleiner als Lower Bound sein
+        if (new_value < READ_ONCE(syscall_lb))
+            return -EINVAL;
+
+        WRITE_ONCE(syscall_ub, new_value);
+        pr_info("syscall_tracepoint: syscall_ub = %d\n", new_value);
+
+    } else {
+        return -EINVAL;
+    }
+
+    return 0;
+}
+
+/* Getter und Setter registrieren */
+static const struct kernel_param_ops syscall_bound_ops = {
+    .set = set_syscall_bound,
+    .get = param_get_int,
+};
+
+module_param_cb(syscall_lb, &syscall_bound_ops, &syscall_lb, 0644);
+module_param_cb(syscall_ub, &syscall_bound_ops, &syscall_ub, 0644);
+
 /* -------------------------------------------------------------------------
  * TODO 2: Globale Datenstrukturen
  *
@@ -97,9 +150,14 @@ static void probe_sys_enter(void *data, struct pt_regs *regs, long id)
 {
     /* TODO 3: Implementierung hier */
 
+
     /* Prüft ob Syscall-Nummer im gültigen Array-Bereich ist */
     if (id < 0 || id >= MAX_SYSCALLS) 
         return;
+
+    /* Prüfen, ob der Syscall innerhalb der Grenzen liegt */
+    if (id < READ_ONCE(syscall_lb) || id > READ_ONCE(syscall_ub))
+    return;
 
     /* Schloss verriegeln */
     spin_lock(&syscall_counts_lock);
@@ -131,35 +189,24 @@ static void probe_sys_enter(void *data, struct pt_regs *regs, long id)
  */
 static int syscall_counter_show(struct seq_file *m, void *v)
 {
-    unsigned long *snapshot;
     int i;
-
-    /* Temporären Speicher für Zählerkopie reservieren */
-    snapshot = kmalloc_array(MAX_SYSCALLS, sizeof(unsigned long), GFP_KERNEL);
-    if (!snapshot)
-        return -ENOMEM;
-
-    /* Zähler unter Spinlock-Schutz kopieren */
-    spin_lock(&syscall_counts_lock);
-    memcpy(snapshot, syscall_counts, sizeof(syscall_counts));
-    spin_unlock(&syscall_counts_lock);
 
     /* TODO 4a: Kopfzeile ausgeben mittels seq_printf */
     seq_printf(m, "%-4s %-8s %s\n", "NR", "COUNT", "SYSCALL");
 
     /* TODO 4b: Schleife und Ausgabe der Zähler */
+    spin_lock(&syscall_counts_lock);
     for (i = 0; i < MAX_SYSCALLS; i++) {
-        if (snapshot[i] > 0) {
+        if (syscall_counts[i] > 0) {
             const char *name = "unbekannt";
 
             if (i < ARRAY_SIZE(syscall_names) && syscall_names[i] != NULL)
                 name = syscall_names[i];
 
-            seq_printf(m, "%-4d %-8lu %s\n", i, snapshot[i], name);
+            seq_printf(m, "%-4d %-8lu %s\n", i, syscall_counts[i], name);
         }
     }
-    /* Temporären Speicher wieder freigeben */
-    kfree(snapshot);
+    spin_unlock(&syscall_counts_lock);
 
     return 0;
 }
@@ -183,8 +230,6 @@ static const struct proc_ops syscall_counter_proc_ops = {
     .proc_lseek   = seq_lseek,
     .proc_release = single_release,
 };
-
-
 /* -------------------------------------------------------------------------
  * TODO 5: Tracepoint suchen
  *
