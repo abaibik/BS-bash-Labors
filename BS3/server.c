@@ -1,18 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include <errno.h>
 #include <signal.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <unistd.h>
-
-#define SOCKET_PATH "./BS3.sock"
-#define BUFFER_SIZE 128
-#define MAX_MESSAGE_SIZE 1024
+#include "ipc.h"
 
 static volatile sig_atomic_t running = 1;
 
@@ -23,88 +14,28 @@ static void handle_sigint(int signal_number)
     running = 0;
 }
 
-// Send the complete response, handling partial writes.
-static int send_response(int response_fd, const char *response)
-{
-    size_t length = strlen(response);
-    size_t sent = 0;
-
-    while (sent < length) {
-        ssize_t written = write(response_fd, response + sent,
-                                length - sent);
-
-        if (written == -1) {
-            if (errno == EINTR && running)
-                continue;
-
-            if (errno != EINTR)
-                perror("write");
-
-            return EXIT_FAILURE;
-        }
-
-        sent += (size_t)written;
-    }
-
-    return EXIT_SUCCESS;
-}
-
-// Read the request, process it and send a response.
+// Receive the request, process it and send a response.
 static int handle_request(int request_fd, int response_fd)
 {
-    char buffer[BUFFER_SIZE];
     char request[MAX_MESSAGE_SIZE + 1];
-    size_t received = 0;
-    bool too_long = false;
-    ssize_t count;
-
-    // Read the message in chunks until EOF.
-    fputs("Received: ", stdout);
-
-    while ((count = read(request_fd, buffer, sizeof(buffer))) > 0) {
-        size_t chunk_size = (size_t)count;
-
-        fwrite(buffer, 1, chunk_size, stdout);
-
-        // Prevent buffer overflow.
-        if (received + chunk_size > MAX_MESSAGE_SIZE) {
-            too_long = true;
-        }
-
-        // Continue reading but stop storing oversized messages.
-        if (too_long) {
-            continue;
-        }
-
-        memcpy(request + received, buffer, chunk_size);
-        received += chunk_size;
-    }
-
-    putchar('\n');
-
-    if (count == -1) {
-        if (errno != EINTR)
-            perror("read");
-
-        return EXIT_FAILURE;
-    }
-
-    // Add the null terminator.
-    request[received] = '\0';
-
-    // Prepare the response.
     char response[MAX_MESSAGE_SIZE + sizeof(" von Server")];
 
-    if (too_long) {
+    enum receive_status status =
+        receive_message(request_fd, request, sizeof(request));
+
+    if (status == RECEIVE_ERROR)
+        return EXIT_FAILURE;
+
+    if (status == RECEIVE_TOO_LONG) {
         snprintf(response, sizeof(response),
                  "Message too long (max %d bytes).",
                  MAX_MESSAGE_SIZE);
     } else {
-        snprintf(response, sizeof(response),
-                 "%s von Server", request);
+        printf("Received: %s\n", request);
+        snprintf(response, sizeof(response), "%s von Server", request);
     }
 
-    return send_response(response_fd, response);
+    return send_message(response_fd, response);
 }
 
 // Create a Unix domain socket and serve clients sequentially.
@@ -154,7 +85,9 @@ static int run_socket_server(void)
 
             puts("Client connected.");
 
-            if (handle_request(client_fd, client_fd) == EXIT_SUCCESS) {
+            // A socket uses the same descriptor in both directions.
+            if (running &&
+                handle_request(client_fd, client_fd) == EXIT_SUCCESS) {
                 puts("Response sent back to client.");
             }
 
@@ -170,8 +103,7 @@ static int run_socket_server(void)
         return EXIT_FAILURE;
     }
 
-    puts("\nServer stopped.");
-
+    puts("Server stopped.");
     return status;
 }
 
@@ -190,12 +122,11 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Register the Ctrl+C signal handler.
+    // Allow Ctrl+C to interrupt accept() and read().
     struct sigaction action = {0};
 
     action.sa_handler = handle_sigint;
     sigemptyset(&action.sa_mask);
-    action.sa_flags = 0;
 
     if (sigaction(SIGINT, &action, NULL) == -1) {
         perror("sigaction");
