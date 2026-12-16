@@ -53,14 +53,34 @@ static int handle_request(int request_fd, int response_fd)
     return send_message(response_fd, &response);
 }
 
-// Create a Unix domain socket and serve clients sequentially.
-static int run_socket_server(void)
+// Close the server socket and remove its filesystem entry.
+static int stop_socket_server(int server_fd)
+{
+    int status = EXIT_SUCCESS;
+
+    if (close(server_fd) == -1) {
+        perror("close");
+        status = EXIT_FAILURE;
+    }
+
+    if (unlink(SOCKET_PATH) == -1) {
+        perror("unlink");
+        status = EXIT_FAILURE;
+    }
+
+    puts("Server stopped.");
+
+    return status;
+}
+
+// Create, bind and initialize the server socket.
+static int start_socket_server(void)
 {
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
     if (server_fd == -1) {
         perror("socket");
-        return EXIT_FAILURE;
+        return -1;
     }
 
     struct sockaddr_un address = {
@@ -73,50 +93,56 @@ static int run_socket_server(void)
              sizeof(address)) == -1) {
         perror("bind");
         close(server_fd);
-        return EXIT_FAILURE;
+        return -1;
     }
+
+    // Enable incoming connections.
+    if (listen(server_fd, 5) == -1) {
+        perror("listen");
+        stop_socket_server(server_fd);
+        return -1;
+    }
+
+    printf("Socket server listening on %s\n", SOCKET_PATH);
+    puts("Server started. Press Ctrl+C to quit.");
+
+    return server_fd;
+}
+
+// Accept and handle client connections.
+static int run_socket_server(void)
+{
+    int server_fd = start_socket_server();
+
+    if (server_fd == -1)
+        return EXIT_FAILURE;
 
     int status = EXIT_SUCCESS;
 
-    if (listen(server_fd, 5) == -1) {
-        perror("listen");
-        status = EXIT_FAILURE;
-    } else {
-        printf("Socket server listening on %s\n", SOCKET_PATH);
-        puts("Server started. Press Ctrl+C to quit.");
+    while (running) {
+        int client_fd = accept(server_fd, NULL, NULL);
 
-        // Wait for new clients until SIGINT is received.
-        while (running) {
-            int client_fd = accept(server_fd, NULL, NULL);
+        if (client_fd == -1) {
+            if (errno == EINTR)
+                continue;
 
-            if (client_fd == -1) {
-                if (errno == EINTR)
-                    continue;
-
-                perror("accept");
-                status = EXIT_FAILURE;
-                break;
-            }
-
-            puts("Client connected.");
-
-            // A socket supports communication in both directions.
-            if (running && handle_request(client_fd, client_fd) == 0)
-                puts("Response sent back to client.");
-
-            close(client_fd);
+            perror("accept");
+            status = EXIT_FAILURE;
+            break;
         }
+
+        puts("Client connected.");
+
+        // A socket supports communication in both directions.
+        if (running && handle_request(client_fd, client_fd) == 0)
+            puts("Response sent back to client.");
+
+        close(client_fd);
     }
 
-    // Release server resources.
-    close(server_fd);
-
-    if (unlink(SOCKET_PATH) == -1) {
-        perror("unlink");
+    if (stop_socket_server(server_fd) == EXIT_FAILURE)
         return EXIT_FAILURE;
-    }
 
-    puts("Server stopped.");
     return status;
 }
 
