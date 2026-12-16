@@ -1,45 +1,35 @@
 #include <signal.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "ipc.h"
 
 // Send the request and receive the server response.
-static int exchange_message(int client_fd, const char *message)
+static int exchange_message(int fd, const Message *request)
 {
-    char response[MAX_MESSAGE_SIZE + sizeof(" von Server")];
+    Message response;
 
-    if (send_message(client_fd, message) == EXIT_FAILURE)
+    if (send_message(fd, request) == -1)
         return EXIT_FAILURE;
 
-    // End the request while keeping the socket open for reading.
-    if (shutdown(client_fd, SHUT_WR) == -1) {
-        perror("shutdown");
-        return EXIT_FAILURE;
-    }
+    printf("Message sent: type=%s, content=%s, size=%u\n",
+           message_type_to_string(request->type),
+           request->content,
+           (unsigned)request->size);
 
-    enum receive_status status =
-        receive_message(client_fd, response, sizeof(response));
-
-    if (status == RECEIVE_ERROR)
+    if (receive_message(fd, &response) == -1)
         return EXIT_FAILURE;
 
-    if (status == RECEIVE_TOO_LONG) {
-        fprintf(stderr, "Server response too long.\n");
-        return EXIT_FAILURE;
-    }
+    printf("Server response: type=%s, content=%s, size=%u\n",
+           message_type_to_string(response.type),
+           response.content,
+           (unsigned)response.size);
 
-    if (response[0] == '\0') {
-        fprintf(stderr, "Server closed the connection without a response.\n");
-        return EXIT_FAILURE;
-    }
-
-    printf("Server response: %s\n", response);
-
-    return EXIT_SUCCESS;
+    return response.type == MSG_TEXT ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 // Connect to the server and exchange one message.
-static int run_socket_client(const char *message)
+static int run_socket_client(const Message *request)
 {
     int client_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -60,7 +50,7 @@ static int run_socket_client(const char *message)
         perror("connect");
     } else {
         puts("Connected to server.");
-        status = exchange_message(client_fd, message);
+        status = exchange_message(client_fd, request);
     }
 
     close(client_fd);
@@ -77,11 +67,20 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Prevent termination if the server disconnects unexpectedly.
+    // Create the request message.
+    Message request;
+
+    if (create_message(&request, MSG_TEXT, argv[4]) == -1) {
+        fprintf(stderr, "Message too long (max %d bytes).\n",
+                MAX_MESSAGE_SIZE);
+        return EXIT_FAILURE;
+    }
+
+    // Prevent termination on a broken connection.
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         perror("signal");
         return EXIT_FAILURE;
     }
 
-    return run_socket_client(argv[4]);
+    return run_socket_client(&request);
 }

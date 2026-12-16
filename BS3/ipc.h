@@ -3,78 +3,107 @@
 
 #include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
+#include "message.h"
 
 #define SOCKET_PATH "./BS3.sock"
-#define BUFFER_SIZE 128
-#define MAX_MESSAGE_SIZE 1024
 
-// Possible results of receiving a message.
-enum receive_status {
-    RECEIVE_OK,
-    RECEIVE_ERROR,
-    RECEIVE_TOO_LONG
-};
-
-// Send the complete message, handling partial writes.
-static inline int send_message(int fd, const char *message)
+// Write all bytes, handling partial writes.
+static inline int write_all(int fd, const void *data, size_t length)
 {
-    size_t length = strlen(message);
-    size_t sent = 0;
+    const unsigned char *p = data;
 
-    while (sent < length) {
-        ssize_t written = write(fd, message + sent, length - sent);
+    while (length > 0) {
+        ssize_t n = write(fd, p, length);
 
-        if (written == -1) {
-            if (errno == EINTR)
-                continue;
-
+        if (n < 0) {
             perror("write");
-            return EXIT_FAILURE;
+            return -1;
         }
 
-        sent += (size_t)written;
+        if (n == 0) {
+            fprintf(stderr, "No data written.\n");
+            return -1;
+        }
+
+        p += n;
+        length -= (size_t)n;
     }
 
-    return EXIT_SUCCESS;
+    return 0;
 }
 
-// Read a complete message and store it as a C string.
-// The destination must have space for at least one byte.
-static inline enum receive_status receive_message(
-    int fd, char *message, size_t capacity)
+// Read exactly the requested number of bytes.
+static inline int read_exact(int fd, void *data, size_t length)
 {
-    char buffer[BUFFER_SIZE];
-    size_t received = 0;
-    enum receive_status status = RECEIVE_OK;
-    ssize_t count;
+    unsigned char *p = data;
 
-    while ((count = read(fd, buffer, sizeof(buffer))) > 0) {
-        size_t chunk_size = (size_t)count;
+    while (length > 0) {
+        ssize_t n = read(fd, p, length);
 
-        if (chunk_size > capacity - 1 - received) {
-            status = RECEIVE_TOO_LONG;
+        if (n < 0) {
+            if (errno != EINTR)
+                perror("read");
+
+            return -1;
         }
 
-        if (status == RECEIVE_TOO_LONG)
-            continue;
+        if (n == 0) {
+            fprintf(stderr, "Incomplete message.\n");
+            return -1;
+        }
 
-        memcpy(message + received, buffer, chunk_size);
-        received += chunk_size;
+        p += n;
+        length -= (size_t)n;
     }
 
-    message[received] = '\0';
+    return 0;
+}
 
-    if (count == -1) {
-        if (errno != EINTR)
-            perror("read");
+// Send the message header followed by its content.
+// Both processes use the same host byte order.
+static inline int send_message(int fd, const Message *message)
+{
+    uint32_t header[2] = {message->type, message->size};
 
-        return RECEIVE_ERROR;
+    if (message->size > MAX_MESSAGE_SIZE)
+        return -1;
+
+    if (write_all(fd, header, sizeof(header)) == -1)
+        return -1;
+
+    return write_all(fd, message->content, message->size);
+}
+
+// Receive the message header and validate its size.
+static inline int receive_message(int fd, Message *message)
+{
+    uint32_t header[2];
+
+    if (read_exact(fd, header, sizeof(header)) == -1)
+        return -1;
+
+    if (header[1] > MAX_MESSAGE_SIZE) {
+        fprintf(stderr, "Invalid message size.\n");
+        return -1;
     }
 
-    return status;
+    message->type = header[0];
+    message->size = header[1];
+
+    // Read the message content.
+    if (read_exact(fd, message->content, message->size) == -1)
+        return -1;
+
+    message->content[message->size] = '\0';
+
+    // Validate the received text.
+    if (strlen(message->content) != message->size) {
+        fprintf(stderr, "Invalid text message.\n");
+        return -1;
+    }
+
+    return 0;
 }
 
 #endif

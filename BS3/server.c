@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <signal.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "ipc.h"
@@ -14,28 +15,42 @@ static void handle_sigint(int signal_number)
     running = 0;
 }
 
-// Receive the request, process it and send a response.
+// Process the request and create a response message.
+static int prepare_response(const Message *request, Message *response)
+{
+    const char suffix[] = " von Server";
+
+    if (request->type != MSG_TEXT)
+        return create_message(response, MSG_ERROR, "Expected TEXT.");
+
+    char text[MAX_MESSAGE_SIZE + sizeof(suffix)];
+
+    snprintf(text, sizeof(text), "%s%s", request->content, suffix);
+
+    if (create_message(response, MSG_TEXT, text) == -1)
+        return create_message(response, MSG_ERROR, "Response too long.");
+
+    return 0;
+}
+
+// Receive, process and answer a request.
 static int handle_request(int request_fd, int response_fd)
 {
-    char request[MAX_MESSAGE_SIZE + 1];
-    char response[MAX_MESSAGE_SIZE + sizeof(" von Server")];
+    Message request;
+    Message response;
 
-    enum receive_status status =
-        receive_message(request_fd, request, sizeof(request));
+    if (receive_message(request_fd, &request) == -1)
+        return -1;
 
-    if (status == RECEIVE_ERROR)
-        return EXIT_FAILURE;
+    printf("Received: type=%s, content=%s, size=%u\n",
+           message_type_to_string(request.type),
+           request.content,
+           (unsigned)request.size);
 
-    if (status == RECEIVE_TOO_LONG) {
-        snprintf(response, sizeof(response),
-                 "Message too long (max %d bytes).",
-                 MAX_MESSAGE_SIZE);
-    } else {
-        printf("Received: %s\n", request);
-        snprintf(response, sizeof(response), "%s von Server", request);
-    }
+    if (prepare_response(&request, &response) == -1)
+        return -1;
 
-    return send_message(response_fd, response);
+    return send_message(response_fd, &response);
 }
 
 // Create a Unix domain socket and serve clients sequentially.
@@ -85,11 +100,9 @@ static int run_socket_server(void)
 
             puts("Client connected.");
 
-            // A socket uses the same descriptor in both directions.
-            if (running &&
-                handle_request(client_fd, client_fd) == EXIT_SUCCESS) {
+            // A socket supports communication in both directions.
+            if (running && handle_request(client_fd, client_fd) == 0)
                 puts("Response sent back to client.");
-            }
 
             close(client_fd);
         }
@@ -116,13 +129,13 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Prevent termination if a client disconnects unexpectedly.
+    // Prevent termination on a broken connection.
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         perror("signal");
         return EXIT_FAILURE;
     }
 
-    // Allow Ctrl+C to interrupt accept() and read().
+    // Register the Ctrl+C signal handler.
     struct sigaction action = {0};
 
     action.sa_handler = handle_sigint;
