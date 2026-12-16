@@ -56,21 +56,19 @@ static int handle_request(int request_fd, int response_fd)
 // Close the server socket and remove its filesystem entry.
 static int stop_socket_server(int server_fd)
 {
-    int status = EXIT_SUCCESS;
-
     if (close(server_fd) == -1) {
         perror("close");
-        status = EXIT_FAILURE;
+        return EXIT_FAILURE;
     }
 
     if (unlink(SOCKET_PATH) == -1) {
         perror("unlink");
-        status = EXIT_FAILURE;
+        return EXIT_FAILURE;
     }
 
-    puts("Server stopped.");
+    puts("\nServer stopped.");
 
-    return status;
+    return EXIT_SUCCESS;
 }
 
 // Create, bind and initialize the server socket.
