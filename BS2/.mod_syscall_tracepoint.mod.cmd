@@ -1,0 +1,1 @@
+savedcmd_/home/test/Dokumente/BS-Labors/BS-bash-Labors/BS2/mod_syscall_tracepoint.mod := printf '%s\n'   mod_syscall_tracepoint.o | awk '!x[$$0]++ { print("/home/test/Dokumente/BS-Labors/BS-bash-Labors/BS2/"$$0) }' > /home/test/Dokumente/BS-Labors/BS-bash-Labors/BS2/mod_syscall_tracepoint.mod
