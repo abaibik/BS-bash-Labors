@@ -20,7 +20,7 @@ typedef struct {
 } Message;
 
 // Initialize a message and calculate its content size.
-static inline int create_message(Message *message,
+static int create_message(Message *message,
                                  MessageType type,
                                  const char *content)
 {
@@ -38,7 +38,7 @@ static inline int create_message(Message *message,
 }
 
 // Convert a message type to a readable string.
-static inline const char *message_type_to_string(uint32_t type)
+static const char *message_type_to_string(uint32_t type)
 {
     switch (type) {
         case MSG_TEXT:

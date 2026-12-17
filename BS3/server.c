@@ -34,12 +34,12 @@ static int prepare_response(const Message *request, Message *response)
 }
 
 // Receive, process and answer a request.
-static int handle_request(int request_fd, int response_fd)
+static int handle_request(int fd)
 {
     Message request;
     Message response;
 
-    if (receive_message(request_fd, &request) == -1)
+    if (receive_message(fd, &request) == -1)
         return -1;
 
     printf("Received: type=%s, content=%s, size=%u\n",
@@ -50,7 +50,7 @@ static int handle_request(int request_fd, int response_fd)
     if (prepare_response(&request, &response) == -1)
         return -1;
 
-    return send_message(response_fd, &response);
+    return send_message(fd, &response);
 }
 
 // Close the server socket and remove its filesystem entry.
@@ -71,8 +71,8 @@ static int stop_socket_server(int server_fd)
     return EXIT_SUCCESS;
 }
 
-// Create, bind and initialize the server socket.
-static int start_socket_server(void)
+// Create, bind and initialize the server socket
+static int start_socket_server()
 {
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -86,7 +86,7 @@ static int start_socket_server(void)
         .sun_path = SOCKET_PATH,
     };
 
-    // Bind the socket to a local filesystem path.
+    // Bind the socket to a local filesystem path
     if (bind(server_fd, (const struct sockaddr *)&address,
              sizeof(address)) == -1) {
         perror("bind");
@@ -94,7 +94,7 @@ static int start_socket_server(void)
         return -1;
     }
 
-    // Enable incoming connections.
+    // Enable incoming connections
     if (listen(server_fd, 5) == -1) {
         perror("listen");
         stop_socket_server(server_fd);
@@ -107,8 +107,8 @@ static int start_socket_server(void)
     return server_fd;
 }
 
-// Accept and handle client connections.
-static int run_socket_server(void)
+// Accept and handle client connections
+static int run_socket_server()
 {
     int server_fd = start_socket_server();
 
@@ -131,8 +131,7 @@ static int run_socket_server(void)
 
         puts("Client connected.");
 
-        // A socket supports communication in both directions.
-        if (running && handle_request(client_fd, client_fd) == 0)
+        if (running && handle_request(client_fd) == 0)
             puts("Response sent back to client.");
 
         close(client_fd);
@@ -146,20 +145,20 @@ static int run_socket_server(void)
 
 int main(int argc, char *argv[])
 {
-    // Check command-line arguments.
+    // Check command-line arguments
     if (argc != 3 || strcmp(argv[1], "-t") != 0 ||
         strcmp(argv[2], "socket") != 0) {
         fprintf(stderr, "Usage: %s -t socket\n", argv[0]);
         return EXIT_FAILURE;
     }
 
-    // Prevent termination on a broken connection.
+    // Prevent termination on a broken connection
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         perror("signal");
         return EXIT_FAILURE;
     }
 
-    // Register the Ctrl+C signal handler.
+    // Register the Ctrl+C signal handler
     struct sigaction action = {0};
 
     action.sa_handler = handle_sigint;
