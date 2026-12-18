@@ -35,11 +35,10 @@ static int prepare_response(const Message *request, Message *response)
     return 0;
 }
 
-// Receive, process and answer a request
-static int handle_request(int request_fd, int response_fd)
+// Read a request and prepare the response for either IPC mechanism
+static int handle_request(int request_fd, Message *response)
 {
     Message request;
-    Message response;
 
     if (receive_message(request_fd, &request) == -1)
         return -1;
@@ -49,10 +48,14 @@ static int handle_request(int request_fd, int response_fd)
            request.content,
            (unsigned)request.size);
 
-    if (prepare_response(&request, &response) == -1)
-        return -1;
+    return prepare_response(&request, response);
+}
 
-    return send_message(response_fd, &response);
+// Send the prepared response and report success
+static void send_response(int response_fd, const Message *response)
+{
+    if (send_message(response_fd, response) == 0)
+        puts("Response sent back to client.");
 }
 
 // Close the server socket and remove its filesystem entry
@@ -76,7 +79,7 @@ static int stop_socket_server(int server_fd)
 }
 
 // Create, bind and initialize the server socket
-static int start_socket_server()
+static int start_socket_server(void)
 {
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -112,7 +115,7 @@ static int start_socket_server()
 }
 
 // Accept and handle client connections
-static int run_socket_server()
+static int run_socket_server(void)
 {
     int server_fd = start_socket_server();
 
@@ -135,8 +138,9 @@ static int run_socket_server()
 
         puts("Client connected.");
 
-        if (running && handle_request(client_fd, client_fd) == 0)
-            puts("Response sent back to client.");
+        Message response;
+        if (running && handle_request(client_fd, &response) == 0)
+            send_response(client_fd, &response);
 
         close(client_fd);
     }
@@ -148,7 +152,7 @@ static int run_socket_server()
 }
 
 // Remove both FIFO filesystem entries
-static int stop_fifo_server()
+static int stop_fifo_server(void)
 {
     int status = EXIT_SUCCESS;
 
@@ -168,7 +172,7 @@ static int stop_fifo_server()
 }
 
 // Create both named pipes (FIFO) for unidirectional communication
-static int start_fifo_server()
+static int start_fifo_server(void)
 {
     if (mkfifo(FIFO_REQUEST_PATH, 0666) == -1) {
         perror("mkfifo");
@@ -188,8 +192,8 @@ static int start_fifo_server()
     return 0;
 }
 
-// Accept and handle FIFO client requests in two phases to avoid re-open races
-static int run_fifo_server()
+// Handle one FIFO exchange at a time
+static int run_fifo_server(void)
 {
     if (start_fifo_server() == -1)
         return EXIT_FAILURE;
@@ -211,27 +215,17 @@ static int run_fifo_server()
 
         puts("Client connected.");
 
-        Message request;
         Message response;
-        int request_ok = receive_message(request_fd, &request);
-
+        int result = handle_request(request_fd, &response);
         close(request_fd);
 
         if (!running)
             break;
 
-        if (request_ok == -1)
+        if (result == -1)
             continue;
 
-        printf("Received: type=%s, content=%s, size=%u\n",
-               message_type_to_string(request.type),
-               request.content,
-               (unsigned)request.size);
-
-        if (prepare_response(&request, &response) == -1)
-            continue;
-
-        // Phase 2: open response FIFO only after the client closed request_fd
+        // Phase 2: open the response FIFO after closing the request FIFO
         int response_fd = open(FIFO_RESPONSE_PATH, O_WRONLY);
 
         if (response_fd == -1) {
@@ -243,9 +237,7 @@ static int run_fifo_server()
             break;
         }
 
-        if (send_message(response_fd, &response) == 0)
-            puts("Response sent back to client.");
-
+        send_response(response_fd, &response);
         close(response_fd);
     }
 
