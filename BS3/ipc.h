@@ -7,6 +7,8 @@
 #include "message.h"
 
 #define SOCKET_PATH "./BS3.sock"
+#define FIFO_REQUEST_PATH "./BS3_request.fifo"
+#define FIFO_RESPONSE_PATH "./BS3_response.fifo"
 
 // Write all bytes, handling partial writes.
 static int write_all(int fd, const void *data, size_t length)
