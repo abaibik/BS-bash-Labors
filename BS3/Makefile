@@ -1,14 +1,17 @@
 CFLAGS ?= -std=c17 -Wall -Wextra -Wpedantic
+LDLIBS = -lrt
+
+HEADERS = ipc.h message.h mq_ipc.h
 
 .PHONY: all clean
 
 all: server client
 
-server: server.c ipc.h message.h
-	$(CC) $(CFLAGS) server.c -o server
+server: server.c $(HEADERS)
+	$(CC) $(CFLAGS) server.c -o server $(LDLIBS)
 
-client: client.c ipc.h message.h
-	$(CC) $(CFLAGS) client.c -o client
+client: client.c $(HEADERS)
+	$(CC) $(CFLAGS) client.c -o client $(LDLIBS)
 
 clean:
 	rm -f server client

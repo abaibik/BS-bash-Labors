@@ -7,13 +7,13 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "ipc.h"
+#include "mq_ipc.h"
 
 static volatile sig_atomic_t running = 1;
 
 // Stop the server when Ctrl+C is pressed
 static void handle_sigint(int signal_number)
 {
-    // Prevent unused parameter warning
     (void)signal_number;
     running = 0;
 }
@@ -36,7 +36,18 @@ static int prepare_response(const Message *request, Message *response)
     return 0;
 }
 
-// Read a request and prepare the response for either IPC mechanism
+// Print the received message and prepare a response
+static int process_request(const Message *request, Message *response)
+{
+    printf("Received: type=%s, content=%s, size=%u\n",
+           message_type_to_string(request->type),
+           request->content,
+           (unsigned)request->size);
+
+    return prepare_response(request, response);
+}
+
+// Read a request from a socket or FIFO
 static int handle_request(int request_fd, Message *response)
 {
     Message request;
@@ -44,12 +55,7 @@ static int handle_request(int request_fd, Message *response)
     if (receive_message(request_fd, &request) == -1)
         return -1;
 
-    printf("Received: type=%s, content=%s, size=%u\n",
-           message_type_to_string(request.type),
-           request.content,
-           (unsigned)request.size);
-
-    return prepare_response(&request, response);
+    return process_request(&request, response);
 }
 
 // Send the prepared response and report success
@@ -80,7 +86,7 @@ static int stop_socket_server(int server_fd)
 }
 
 // Create, bind and initialize the server socket
-static int start_socket_server()
+static int start_socket_server(void)
 {
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -94,7 +100,6 @@ static int start_socket_server()
         .sun_path = SOCKET_PATH,
     };
 
-    // Bind the socket to a local filesystem path
     if (bind(server_fd, (const struct sockaddr *)&address,
              sizeof(address)) == -1) {
         perror("bind");
@@ -102,7 +107,6 @@ static int start_socket_server()
         return -1;
     }
 
-    // Enable incoming connections
     if (listen(server_fd, 5) == -1) {
         perror("listen");
         stop_socket_server(server_fd);
@@ -116,7 +120,7 @@ static int start_socket_server()
 }
 
 // Accept and handle client connections
-static int run_socket_server()
+static int run_socket_server(void)
 {
     int server_fd = start_socket_server();
 
@@ -140,6 +144,7 @@ static int run_socket_server()
         puts("Client connected.");
 
         Message response;
+
         if (running && handle_request(client_fd, &response) == 0)
             send_response(client_fd, &response);
 
@@ -153,7 +158,7 @@ static int run_socket_server()
 }
 
 // Remove both FIFO filesystem entries
-static int stop_fifo_server()
+static int stop_fifo_server(void)
 {
     int status = EXIT_SUCCESS;
 
@@ -172,8 +177,8 @@ static int stop_fifo_server()
     return status;
 }
 
-// Create both named pipes (FIFO) for unidirectional communication
-static int start_fifo_server()
+// Create both named pipes
+static int start_fifo_server(void)
 {
     if (mkfifo(FIFO_REQUEST_PATH, 0666) == -1) {
         perror("mkfifo");
@@ -188,13 +193,14 @@ static int start_fifo_server()
 
     printf("FIFO server listening on %s (request) and %s (response)\n",
            FIFO_REQUEST_PATH, FIFO_RESPONSE_PATH);
+
     puts("Server started. Press Ctrl+C to quit.");
 
     return 0;
 }
 
 // Handle one FIFO exchange at a time
-static int run_fifo_server()
+static int run_fifo_server(void)
 {
     if (start_fifo_server() == -1)
         return EXIT_FAILURE;
@@ -202,7 +208,7 @@ static int run_fifo_server()
     int status = EXIT_SUCCESS;
 
     while (running) {
-        // Phase 1: open request FIFO, receive request, then close it
+        // Phase 1: receive the request
         int request_fd = open(FIFO_REQUEST_PATH, O_RDONLY);
 
         if (request_fd == -1) {
@@ -218,6 +224,7 @@ static int run_fifo_server()
 
         Message response;
         int result = handle_request(request_fd, &response);
+
         close(request_fd);
 
         if (!running)
@@ -226,7 +233,7 @@ static int run_fifo_server()
         if (result == -1)
             continue;
 
-        // Phase 2: open the response FIFO after closing the request FIFO
+        // Phase 2: send the response
         int response_fd = open(FIFO_RESPONSE_PATH, O_WRONLY);
 
         if (response_fd == -1) {
@@ -239,6 +246,7 @@ static int run_fifo_server()
         }
 
         send_response(response_fd, &response);
+
         close(response_fd);
     }
 
@@ -248,12 +256,128 @@ static int run_fifo_server()
     return status;
 }
 
+// Close and remove both message queues
+static int stop_mq_server(mqd_t request_queue, mqd_t response_queue)
+{
+    int status = EXIT_SUCCESS;
+
+    if (mq_close(request_queue) == -1) {
+        perror("mq_close request");
+        status = EXIT_FAILURE;
+    }
+
+    if (mq_close(response_queue) == -1) {
+        perror("mq_close response");
+        status = EXIT_FAILURE;
+    }
+
+    if (mq_unlink(MQ_REQUEST) == -1) {
+        perror("mq_unlink request");
+        status = EXIT_FAILURE;
+    }
+
+    if (mq_unlink(MQ_RESPONSE) == -1) {
+        perror("mq_unlink response");
+        status = EXIT_FAILURE;
+    }
+
+    puts("\nServer stopped.");
+
+    return status;
+}
+
+// Create the request and response message queues
+static int start_mq_server(mqd_t *request_queue, mqd_t *response_queue)
+{
+    struct mq_attr attr = {
+        .mq_maxmsg = MQ_MAX_MESSAGES,
+        .mq_msgsize = sizeof(Message)
+    };
+
+    // Server reads requests from this queue
+    *request_queue = mq_open(MQ_REQUEST,
+                             O_CREAT | O_EXCL | O_RDONLY,
+                             MQ_PERMISSIONS, &attr);
+
+    if (*request_queue == (mqd_t)-1) {
+        perror("mq_open request");
+        return -1;
+    }
+
+    // Server writes responses to this queue
+    *response_queue = mq_open(MQ_RESPONSE,
+                              O_CREAT | O_EXCL | O_WRONLY,
+                              MQ_PERMISSIONS, &attr);
+
+    if (*response_queue == (mqd_t)-1) {
+        perror("mq_open response");
+        mq_close(*request_queue);
+        mq_unlink(MQ_REQUEST);
+        return -1;
+    }
+
+    printf("Message Queue server listening on %s and %s\n",
+           MQ_REQUEST, MQ_RESPONSE);
+
+    puts("Server started. Press Ctrl+C to quit.");
+
+    return 0;
+}
+
+// Receive requests and send responses via POSIX Message Queues
+static int run_mq_server(void)
+{
+    mqd_t request_queue;
+    mqd_t response_queue;
+
+    if (start_mq_server(&request_queue, &response_queue) == -1)
+        return EXIT_FAILURE;
+
+    int status = EXIT_SUCCESS;
+
+    while (running) {
+        Message request = {0};
+        Message response = {0};
+
+        // Wait for a request
+        if (mq_receive_message(request_queue, &request) == -1) {
+            if (!running)
+                break;
+
+            status = EXIT_FAILURE;
+            break;
+        }
+
+        // Process the received message
+        if (process_request(&request, &response) == -1)
+            continue;
+
+        // Send the response
+        if (mq_send_message(response_queue, &response) == -1) {
+            if (!running)
+                break;
+
+            status = EXIT_FAILURE;
+            break;
+        }
+
+        puts("Response sent back to client.");
+    }
+
+    if (stop_mq_server(request_queue, response_queue) == EXIT_FAILURE)
+        return EXIT_FAILURE;
+
+    return status;
+}
+
 int main(int argc, char *argv[])
 {
     // Check command-line arguments
     if (argc != 3 || strcmp(argv[1], "-t") != 0 ||
-        (strcmp(argv[2], "socket") != 0 && strcmp(argv[2], "fifo") != 0)) {
-        fprintf(stderr, "Usage: %s -t <socket|fifo>\n", argv[0]);
+        (strcmp(argv[2], "socket") != 0 &&
+         strcmp(argv[2], "fifo") != 0 &&
+         strcmp(argv[2], "mq") != 0)) {
+        fprintf(stderr, "Usage: %s -t socket|fifo|mq\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -264,10 +388,21 @@ int main(int argc, char *argv[])
     }
 
     // Handle Ctrl+C to stop the server gracefully
-    signal(SIGINT, handle_sigint);
+    struct sigaction action = {0};
+
+    action.sa_handler = handle_sigint;
+    sigemptyset(&action.sa_mask);
+
+    if (sigaction(SIGINT, &action, NULL) == -1) {
+        perror("sigaction");
+        return EXIT_FAILURE;
+    }
 
     if (strcmp(argv[2], "socket") == 0)
         return run_socket_server();
 
-    return run_fifo_server();
+    if (strcmp(argv[2], "fifo") == 0)
+        return run_fifo_server();
+
+    return run_mq_server();
 }
