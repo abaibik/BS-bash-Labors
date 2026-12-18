@@ -4,10 +4,10 @@ CFLAGS ?= -std=c17 -Wall -Wextra -Wpedantic
 
 all: server client
 
-server: server.c ipc.h
+server: server.c ipc.h message.h
 	$(CC) $(CFLAGS) server.c -o server
 
-client: client.c ipc.h
+client: client.c ipc.h message.h
 	$(CC) $(CFLAGS) client.c -o client
 
 clean:

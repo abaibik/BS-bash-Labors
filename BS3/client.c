@@ -7,13 +7,9 @@
 #include <sys/un.h>
 #include "ipc.h"
 
-// Send the request and receive the server response
-static int exchange_message(int request_fd, int response_fd,
-                            const Message *request)
+static int send_request(int fd, const Message *request)
 {
-    Message response;
-
-    if (send_message(request_fd, request) == -1)
+    if (send_message(fd, request) == -1)
         return EXIT_FAILURE;
 
     printf("Message sent: type=%s, content=%s, size=%u\n",
@@ -21,7 +17,14 @@ static int exchange_message(int request_fd, int response_fd,
            request->content,
            (unsigned)request->size);
 
-    if (receive_message(response_fd, &response) == -1)
+    return EXIT_SUCCESS;
+}
+
+static int receive_response(int fd)
+{
+    Message response;
+
+    if (receive_message(fd, &response) == -1)
         return EXIT_FAILURE;
 
     printf("Server response: type=%s, content=%s, size=%u\n",
@@ -29,7 +32,9 @@ static int exchange_message(int request_fd, int response_fd,
            response.content,
            (unsigned)response.size);
 
-    return response.type == MSG_TEXT ? EXIT_SUCCESS : EXIT_FAILURE;
+    return response.type == MSG_TEXT
+        ? EXIT_SUCCESS
+        : EXIT_FAILURE;
 }
 
 // Connect to the server and exchange one message
@@ -54,7 +59,14 @@ static int run_socket_client(const Message *request)
         perror("connect");
     } else {
         puts("Connected to server.");
-        status = exchange_message(client_fd, client_fd, request);
+        status = send_request(client_fd, request);
+
+        if (status == EXIT_FAILURE) {
+            close(client_fd);
+            return status;
+        }
+
+        status = receive_response(client_fd);
     }
 
     close(client_fd);
