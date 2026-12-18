@@ -10,7 +10,7 @@
 #define FIFO_REQUEST_PATH "./BS3_request.fifo"
 #define FIFO_RESPONSE_PATH "./BS3_response.fifo"
 
-// Write all bytes, handling partial writes.
+// Write all bytes, handling partial writes
 static int write_all(int fd, const void *data, size_t length)
 {
     const char *p = data;
@@ -35,7 +35,7 @@ static int write_all(int fd, const void *data, size_t length)
     return 0;
 }
 
-// Read exactly the requested number of bytes.
+// Read exactly the requested number of bytes
 static int read_exact(int fd, void *data, size_t length)
 {
     unsigned char *p = data;
@@ -62,7 +62,7 @@ static int read_exact(int fd, void *data, size_t length)
     return 0;
 }
 
-// Send the message header followed by its content.
+// Send the message header followed by its content
 static int send_message(int fd, const Message *message)
 {
     uint32_t header[2] = {message->type, message->size};
@@ -78,7 +78,7 @@ static int send_message(int fd, const Message *message)
     return status;
 }
 
-// Receive the message header and validate its size.
+// Receive the message header and validate its size
 static int receive_message(int fd, Message *message)
 {
     uint32_t header[2];
@@ -95,14 +95,14 @@ static int receive_message(int fd, Message *message)
     message->type = header[0];
     message->size = header[1];
 
-    // Read the message content.
+    // Read the message content
     status = read_exact(fd, message->content, message->size);
     if (status == -1)
         return -1;
 
     message->content[message->size] = '\0';
 
-    // Validate the received text.
+    // Validate the received text
     if (strlen(message->content) != message->size) {
         fprintf(stderr, "Invalid text message.\n");
         return -1;

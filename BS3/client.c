@@ -7,7 +7,7 @@
 #include <sys/un.h>
 #include "ipc.h"
 
-// Send the request and receive the server response.
+// Send the request and receive the server response
 static int exchange_message(int request_fd, int response_fd,
                             const Message *request)
 {
@@ -32,7 +32,7 @@ static int exchange_message(int request_fd, int response_fd,
     return response.type == MSG_TEXT ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-// Connect to the server and exchange one message.
+// Connect to the server and exchange one message
 static int run_socket_client(const Message *request)
 {
     int client_fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -62,7 +62,7 @@ static int run_socket_client(const Message *request)
     return status;
 }
 
-// Phase 1: send request and close request FIFO before opening response FIFO.
+// Phase 1: send request and close request FIFO before opening response FIFO
 static int run_fifo_client(const Message *request)
 {
     int request_fd = open(FIFO_REQUEST_PATH, O_WRONLY);
@@ -85,7 +85,7 @@ static int run_fifo_client(const Message *request)
            request->content,
            (unsigned)request->size);
 
-    // Phase 2: open response FIFO and read server response.
+    // Phase 2: open response FIFO and read server response
     int response_fd = open(FIFO_RESPONSE_PATH, O_RDONLY);
 
     if (response_fd == -1) {
@@ -111,7 +111,7 @@ static int run_fifo_client(const Message *request)
 
 int main(int argc, char *argv[])
 {
-    // Check command-line arguments.
+    // Check command-line arguments
     if (argc != 5 || strcmp(argv[1], "-t") != 0 ||
         (strcmp(argv[2], "socket") != 0 && strcmp(argv[2], "fifo") != 0) ||
         strcmp(argv[3], "-m") != 0) {
@@ -119,7 +119,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Create the request message.
+    // Create the request message
     Message request;
 
     if (create_message(&request, MSG_TEXT, argv[4]) == -1) {
@@ -128,7 +128,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Prevent termination on a broken connection.
+    // Prevent termination on a broken connection
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
         perror("signal");
         return EXIT_FAILURE;

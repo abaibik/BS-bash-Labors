@@ -10,14 +10,14 @@
 
 static volatile sig_atomic_t running = 1;
 
-// Stop the server when Ctrl+C is pressed.
+// Stop the server when Ctrl+C is pressed
 static void handle_sigint(int signal_number)
 {
     (void)signal_number;
     running = 0;
 }
 
-// Process the request and create a response message.
+// Process the request and create a response message
 static int prepare_response(const Message *request, Message *response)
 {
     const char suffix[] = " von Server";
@@ -35,7 +35,7 @@ static int prepare_response(const Message *request, Message *response)
     return 0;
 }
 
-// Receive, process and answer a request.
+// Receive, process and answer a request
 static int handle_request(int request_fd, int response_fd)
 {
     Message request;
@@ -55,7 +55,7 @@ static int handle_request(int request_fd, int response_fd)
     return send_message(response_fd, &response);
 }
 
-// Close the server socket and remove its filesystem entry.
+// Close the server socket and remove its filesystem entry
 static int stop_socket_server(int server_fd)
 {
     if (close(server_fd) == -1) {
@@ -145,7 +145,7 @@ static int run_socket_server()
     return status;
 }
 
-// Remove both FIFO filesystem entries.
+// Remove both FIFO filesystem entries
 static int stop_fifo_server()
 {
     int status = EXIT_SUCCESS;
@@ -165,7 +165,7 @@ static int stop_fifo_server()
     return status;
 }
 
-// Create both named pipes (FIFO) for unidirectional communication.
+// Create both named pipes (FIFO) for unidirectional communication
 static int start_fifo_server()
 {
     if (mkfifo(FIFO_REQUEST_PATH, 0666) == -1) {
@@ -186,7 +186,7 @@ static int start_fifo_server()
     return 0;
 }
 
-// Accept and handle FIFO client requests in two phases to avoid re-open races.
+// Accept and handle FIFO client requests in two phases to avoid re-open races
 static int run_fifo_server()
 {
     if (start_fifo_server() == -1)
@@ -195,7 +195,7 @@ static int run_fifo_server()
     int status = EXIT_SUCCESS;
 
     while (running) {
-        // Phase 1: open request FIFO, receive request, then close it.
+        // Phase 1: open request FIFO, receive request, then close it
         int request_fd = open(FIFO_REQUEST_PATH, O_RDONLY);
 
         if (request_fd == -1) {
@@ -229,7 +229,7 @@ static int run_fifo_server()
         if (prepare_response(&request, &response) == -1)
             continue;
 
-        // Phase 2: open response FIFO only after the client closed request_fd.
+        // Phase 2: open response FIFO only after the client closed request_fd
         int response_fd = open(FIFO_RESPONSE_PATH, O_WRONLY);
 
         if (response_fd == -1) {
