@@ -79,7 +79,7 @@ static int stop_socket_server(int server_fd)
 }
 
 // Create, bind and initialize the server socket
-static int start_socket_server(void)
+static int start_socket_server()
 {
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -115,7 +115,7 @@ static int start_socket_server(void)
 }
 
 // Accept and handle client connections
-static int run_socket_server(void)
+static int run_socket_server()
 {
     int server_fd = start_socket_server();
 
@@ -152,7 +152,7 @@ static int run_socket_server(void)
 }
 
 // Remove both FIFO filesystem entries
-static int stop_fifo_server(void)
+static int stop_fifo_server()
 {
     int status = EXIT_SUCCESS;
 
@@ -172,7 +172,7 @@ static int stop_fifo_server(void)
 }
 
 // Create both named pipes (FIFO) for unidirectional communication
-static int start_fifo_server(void)
+static int start_fifo_server()
 {
     if (mkfifo(FIFO_REQUEST_PATH, 0666) == -1) {
         perror("mkfifo");
@@ -193,7 +193,7 @@ static int start_fifo_server(void)
 }
 
 // Handle one FIFO exchange at a time
-static int run_fifo_server(void)
+static int run_fifo_server()
 {
     if (start_fifo_server() == -1)
         return EXIT_FAILURE;
