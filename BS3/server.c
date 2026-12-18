@@ -13,6 +13,7 @@ static volatile sig_atomic_t running = 1;
 // Stop the server when Ctrl+C is pressed
 static void handle_sigint(int signal_number)
 {
+    // Prevent unused parameter warning
     (void)signal_number;
     running = 0;
 }
@@ -262,16 +263,8 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Register the Ctrl+C signal handler
-    struct sigaction action = {0};
-
-    action.sa_handler = handle_sigint;
-    sigemptyset(&action.sa_mask);
-
-    if (sigaction(SIGINT, &action, NULL) == -1) {
-        perror("sigaction");
-        return EXIT_FAILURE;
-    }
+    // Handle Ctrl+C to stop the server gracefully
+    signal(SIGINT, handle_sigint);
 
     if (strcmp(argv[2], "socket") == 0)
         return run_socket_server();
