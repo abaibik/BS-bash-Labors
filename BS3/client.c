@@ -7,6 +7,7 @@
 #include <sys/un.h>
 #include "ipc.h"
 
+// Send the request and print its details
 static int send_request(int fd, const Message *request)
 {
     if (send_message(fd, request) == -1)
@@ -20,6 +21,7 @@ static int send_request(int fd, const Message *request)
     return EXIT_SUCCESS;
 }
 
+// Receive and validate the server response
 static int receive_response(int fd)
 {
     Message response;
@@ -59,14 +61,9 @@ static int run_socket_client(const Message *request)
         perror("connect");
     } else {
         puts("Connected to server.");
-        status = send_request(client_fd, request);
 
-        if (status == EXIT_FAILURE) {
-            close(client_fd);
-            return status;
-        }
-
-        status = receive_response(client_fd);
+        if (send_request(client_fd, request) == EXIT_SUCCESS)
+            status = receive_response(client_fd);
     }
 
     close(client_fd);
@@ -74,9 +71,10 @@ static int run_socket_client(const Message *request)
     return status;
 }
 
-// Phase 1: send request and close request FIFO before opening response FIFO
+// Exchange a message using two named pipes
 static int run_fifo_client(const Message *request)
 {
+    // Phase 1: send the request
     int request_fd = open(FIFO_REQUEST_PATH, O_WRONLY);
 
     if (request_fd == -1) {
@@ -86,18 +84,14 @@ static int run_fifo_client(const Message *request)
 
     puts("Connected to server.");
 
-    if (send_message(request_fd, request) == -1) {
-        close(request_fd);
-        return EXIT_FAILURE;
-    }
+    int status = send_request(request_fd, request);
 
     close(request_fd);
-    printf("Message sent: type=%s, content=%s, size=%u\n",
-           message_type_to_string(request->type),
-           request->content,
-           (unsigned)request->size);
 
-    // Phase 2: open response FIFO and read server response
+    if (status != EXIT_SUCCESS)
+        return status;
+
+    // Phase 2: receive the response
     int response_fd = open(FIFO_RESPONSE_PATH, O_RDONLY);
 
     if (response_fd == -1) {
@@ -105,16 +99,7 @@ static int run_fifo_client(const Message *request)
         return EXIT_FAILURE;
     }
 
-    Message response;
-    int status = EXIT_FAILURE;
-
-    if (receive_message(response_fd, &response) == 0) {
-        printf("Server response: type=%s, content=%s, size=%u\n",
-               message_type_to_string(response.type),
-               response.content,
-               (unsigned)response.size);
-        status = response.type == MSG_TEXT ? EXIT_SUCCESS : EXIT_FAILURE;
-    }
+    status = receive_response(response_fd);
 
     close(response_fd);
 
@@ -125,9 +110,11 @@ int main(int argc, char *argv[])
 {
     // Check command-line arguments
     if (argc != 5 || strcmp(argv[1], "-t") != 0 ||
-        (strcmp(argv[2], "socket") != 0 && strcmp(argv[2], "fifo") != 0) ||
+        (strcmp(argv[2], "socket") != 0 &&
+         strcmp(argv[2], "fifo") != 0) ||
         strcmp(argv[3], "-m") != 0) {
-        fprintf(stderr, "Usage: %s -t <socket|fifo> -m \"message\"\n", argv[0]);
+        fprintf(stderr, "Usage: %s -t <socket|fifo> -m \"message\"\n",
+                argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -150,5 +137,4 @@ int main(int argc, char *argv[])
         return run_socket_client(&request);
 
     return run_fifo_client(&request);
-
 }
